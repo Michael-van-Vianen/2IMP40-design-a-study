@@ -1,0 +1,5 @@
+step,instances_left
+start,474
+after removing: 1 forward-port (2),472
+after removing: 2 original commit not retrievable (0),472
+after removing: 3 no Java changes (0),472
