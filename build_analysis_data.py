@@ -35,6 +35,14 @@ def merge_base_date(repo_dir: Path, original_branch: str, backport_sha: str):
     return pd.Timestamp(date).tz_convert("UTC")
 
 
+def commit_date(repo_dir: Path, sha: str):
+    """Committer date (UTC) of a commit."""
+    if not fe.has_commit(repo_dir, sha):
+        return None
+    date = fe.git(repo_dir, "log", "-1", "--format=%cI", sha).stdout.strip()
+    return pd.Timestamp(date).tz_convert("UTC")
+
+
 def main() -> None:
     if not (BASE / "exclusions.csv").exists():
         print("exclusions.csv not found: running find_exclusions.py first ...")
@@ -65,7 +73,14 @@ def main() -> None:
     if missing.any():
         print(f"WARNING: no split date for {int(missing.sum())} instances (see analysis.csv, split_date empty)")
 
+    # Old age measure
     d["age_years"] = (d["backport_date"] - pd.to_datetime(d["split_date"], utc=True)).dt.days / 365.25
+    # Main age measure
+    d["original_date"] = pd.to_datetime(
+        [commit_date(clones[fe.ORIGINAL_REPO[p]], sha)
+         for p, sha in zip(d["Project"], d["Original Commit"])], utc=True)
+    d["age_original_years"] = (
+        d["original_date"] - pd.to_datetime(d["split_date"], utc=True)).dt.days / 365.25
     d["complexity"] = d["Type"].map(LEVELS)
     d["complexity_code"] = d["complexity"].map(LEVEL_CODE)
     d["jdk"] = d["Project"].str.startswith("jdk").astype(int)
@@ -73,7 +88,8 @@ def main() -> None:
     cols = ["Project", "jdk", "Original Version", "Original Commit", "Backport Version",
             "Backport Commit", "Type", "complexity", "complexity_code",
             "size_loc", "size_files", "size_loc_prod", "size_files_prod", "test_only",
-            "backport_date", "split_date", "split_source", "age_years"]
+            "backport_date", "split_date", "split_source", "age_years",
+            "original_date", "age_original_years"]
     d[cols].to_csv(BASE / "analysis.csv", index=False)
 
     # One row per target branch: the split date and how consistent it is across its backports.
@@ -86,8 +102,10 @@ def main() -> None:
 
     print(f"analysis.csv: {len(d)} instances, {d['Original Commit'].nunique()} original commits")
     print(f"branch_splits.csv: {len(splits)} target branches")
-    print("\nBranch age in years per project:")
+    print("\nBranch age at the backport commit, in years per project:")
     print(d.groupby("Project")["age_years"].describe()[["min", "50%", "max"]].round(2).to_string())
+    print("\nBranch age at the original commit, in years per project:")
+    print(d.groupby("Project")["age_original_years"].describe()[["min", "50%", "max"]].round(2).to_string())
     print("\nComplexity per group:")
     print(pd.crosstab(d["jdk"].map({1: "JDK", 0: "non-JDK"}), d["complexity"]).to_string())
 
